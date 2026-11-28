@@ -10,6 +10,7 @@ class InternalTestFlightTest < Minitest::Test
     @writes = []
     @roles = ['ADMIN']
     @valid_build = true
+    @invitation_state = 'NOT_INVITED'
     @api = lambda do |method, url, body|
       path = URI(url).path
       if method == 'GET'
@@ -19,7 +20,13 @@ class InternalTestFlightTest < Minitest::Test
                when '/v1/builds' then @valid_build ? [{ 'id' => 'build', 'attributes' => { 'version' => '6', 'processingState' => 'VALID', 'expired' => false } }] : []
                when '/v1/apps/app/betaGroups' then @group ? [@group] : []
                when '/v1/users' then [{ 'id' => 'user', 'attributes' => { 'username' => 'robin@example.invalid', 'roles' => @roles, 'firstName' => 'Robin', 'lastName' => 'Example' } }]
-               when '/v1/betaTesters' then @tester ? [@tester] : []
+               when '/v1/betaTesters'
+                 if @tester
+                   scoped = URI.decode_www_form(URI(url).query || '').to_h['filter[apps]'] == 'app'
+                   [@tester.merge('attributes' => @tester['attributes'].merge('state' => scoped ? @invitation_state : nil))]
+                 else
+                   []
+                 end
                when '/v1/betaGroups/group/betaTesters' then @members
                when '/v1/betaGroups/group/builds' then @builds
                else raise "Unexpected read #{path}"
@@ -32,14 +39,14 @@ class InternalTestFlightTest < Minitest::Test
           @group = { 'id' => 'group', 'attributes' => { 'name' => 'MainPath Internal', 'isInternalGroup' => true } }
           { 'data' => @group }
         when '/v1/betaTesters'
-          @tester = { 'id' => 'tester', 'attributes' => { 'email' => 'robin@example.invalid', 'betaTesterState' => 'NOT_INVITED' } }
+          @tester = { 'id' => 'tester', 'attributes' => { 'email' => 'robin@example.invalid', 'state' => nil } }
           @members << @tester
           { 'data' => @tester }
         when '/v1/betaGroups/group/relationships/builds'
           @builds << { 'id' => 'build' }
           {}
         when '/v1/betaTesterInvitations'
-          @tester['attributes']['betaTesterState'] = 'INVITED'
+          @invitation_state = 'INVITED'
           {}
         else raise "Unexpected write #{path}"
         end
@@ -55,7 +62,7 @@ class InternalTestFlightTest < Minitest::Test
     result = distribute
     assert_equal 'build', result[:build_id]
     assert_equal ['robin@example.invalid'], result[:testers]
-    assert_equal 'INVITED', @tester.dig('attributes', 'betaTesterState')
+    assert_equal 'INVITED', @invitation_state
     group_request = @writes.find { |_, path, _| path == '/v1/betaGroups' }.last
     assert_equal true, group_request.dig(:data, :attributes, :isInternalGroup)
     assert_equal false, group_request.dig(:data, :attributes, :publicLinkEnabled)

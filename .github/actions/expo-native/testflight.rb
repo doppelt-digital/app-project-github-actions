@@ -72,7 +72,8 @@ class MainPathInternalTestFlight
     @emails.each do |email|
       tester = members.find { |x| x.dig('attributes', 'email').to_s.downcase == email.downcase }
       raise "Apple did not confirm the TestFlight tester #{email}" unless tester
-      state = tester.dig('attributes', 'betaTesterState')
+      scoped = list('/v1/betaTesters', 'filter[email]' => email, 'filter[apps]' => app_id).find { |x| x.fetch('id') == tester.fetch('id') }
+      state = scoped&.dig('attributes', 'state')
       unless %w[INVITED ACCEPTED INSTALLED].include?(state)
         @api.call('POST', '/v1/betaTesterInvitations', { data: {
           type: 'betaTesterInvitations', relationships: {
@@ -81,8 +82,8 @@ class MainPathInternalTestFlight
           }
         } })
       end
-      confirmed = list('/v1/betaTesters', 'filter[email]' => email).find { |x| x.fetch('id') == tester.fetch('id') }
-      unless %w[INVITED ACCEPTED INSTALLED].include?(confirmed&.dig('attributes', 'betaTesterState'))
+      confirmed = list('/v1/betaTesters', 'filter[email]' => email, 'filter[apps]' => app_id).find { |x| x.fetch('id') == tester.fetch('id') }
+      unless %w[INVITED ACCEPTED INSTALLED].include?(confirmed&.dig('attributes', 'state'))
         raise "Apple did not confirm the invitation state for #{email}"
       end
     end
