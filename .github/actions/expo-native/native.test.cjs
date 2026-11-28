@@ -61,12 +61,14 @@ test('fails before installing dependencies when release signing is missing', () 
 });
 
 test('store lanes cannot be invoked from pushes or a non-main dispatch', () => {
-  for (const [event, ref] of [['push', 'refs/heads/main'], ['workflow_dispatch', 'refs/heads/feature']]) {
-    const result = spawnSync('bash', [path.join(__dirname, 'run.sh')], {
-      env: { PATH: process.env.PATH, MAINPATH_NATIVE_OPERATION: 'publish-android', GITHUB_EVENT_NAME: event, GITHUB_REF: ref }, encoding: 'utf8',
-    });
-    assert.equal(result.status, 1);
-    assert.match(result.stdout, /requires an explicit workflow dispatch on main/);
+  for (const operation of ['publish-android', 'publish-ios', 'screenshots-ios', 'distribute-ios']) {
+    for (const [event, ref] of [['push', 'refs/heads/main'], ['workflow_dispatch', 'refs/heads/feature']]) {
+      const result = spawnSync('bash', [path.join(__dirname, 'run.sh')], {
+        env: { PATH: process.env.PATH, MAINPATH_NATIVE_OPERATION: operation, GITHUB_EVENT_NAME: event, GITHUB_REF: ref }, encoding: 'utf8',
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /requires an explicit workflow dispatch on main/);
+    }
   }
 });
 

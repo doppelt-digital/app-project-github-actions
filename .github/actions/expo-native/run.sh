@@ -14,7 +14,7 @@ require_variables() {
 case "${MAINPATH_NATIVE_OPERATION:-}" in
   android) require_variables ANDROID_APP_IDENTIFIER ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ;;
   ios) require_variables IOS_APP_IDENTIFIER APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_KEY_ISSUER_ID APP_STORE_CONNECT_KEY APP_STORE_CONNECT_DEVELOPER_TEAM_ID MATCH_GIT_URL MATCH_GIT_BASIC_AUTHORIZATION MATCH_PASSWORD ;;
-  publish-android|publish-ios|screenshots-ios)
+  publish-android|publish-ios|screenshots-ios|distribute-ios)
     if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] || [ "${GITHUB_REF:-}" != refs/heads/main ]; then
       echo "::error::Beta distribution requires an explicit workflow dispatch on main."
       exit 1
@@ -102,6 +102,10 @@ case "$MAINPATH_NATIVE_OPERATION" in
   screenshots-ios)
     cd "$MAINPATH_SIGNING_DIR"
     bundle exec fastlane store_screenshots_ios
+    ;;
+  distribute-ios)
+    cd "$MAINPATH_SIGNING_DIR"
+    bundle exec fastlane distribute_existing_ios
     ;;
   publish-android)
     cd "$MAINPATH_SIGNING_DIR"

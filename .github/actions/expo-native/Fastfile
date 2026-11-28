@@ -85,10 +85,19 @@ end
 def ensure_internal_distribution(ipa)
   version = get_ipa_info_plist_value(ipa: ipa, key: 'CFBundleShortVersionString')
   build_number = get_ipa_info_plist_value(ipa: ipa, key: 'CFBundleVersion')
+  distribute_internal_version(version, build_number)
+end
+
+def distribute_internal_version(version, build_number)
+  UI.user_error!('Select an exact marketing version and numeric build number') unless /\A\d+\.\d+\.\d+\z/.match?(version.to_s) && /\A\d+\z/.match?(build_number.to_s)
   emails = ENV.fetch('TESTFLIGHT_TESTER_EMAILS').split(',').map(&:strip).reject(&:empty?)
   result = MainPathInternalTestFlight.new(api: mainpath_apple_api(native_api_key), bundle_id: ENV.fetch('IOS_APP_IDENTIFIER'), emails: emails).distribute(version: version, build_number: build_number)
   File.write(File.join(ENV.fetch('MAINPATH_PROJECT_ROOT'), 'testflight-distribution.json'), JSON.pretty_generate(result))
   UI.success("TestFlight #{version} (#{build_number}): internal build and testers confirmed")
+end
+
+lane :distribute_existing_ios do
+  distribute_internal_version(ENV.fetch('APP_VERSION'), ENV.fetch('BUILD_NUMBER'))
 end
 
 lane :store_screenshots_ios do
