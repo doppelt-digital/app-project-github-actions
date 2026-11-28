@@ -119,6 +119,8 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         if: matrix.platform == 'android'
+        with:
+          packages: 'platform-tools'
       - name: Capture and frame iOS
         if: matrix.platform == 'ios'
         uses: doppelt-digital/app-project-github-actions/.github/actions/store-screenshots@main
@@ -126,6 +128,7 @@ jobs:
           force: 'true'
         env:
           SCREENSHOT_PLATFORM: ios
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       - name: Prepare Android screenshot action
         if: matrix.platform == 'android'
         uses: actions/checkout@v4
@@ -254,6 +257,7 @@ jobs:
         with:
           platform: ios
         env:
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
           IOS_APP_IDENTIFIER: ${{ vars.MAINPATH_IOS_APP_IDENTIFIER }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_KEY_ISSUER_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ISSUER_ID }}
