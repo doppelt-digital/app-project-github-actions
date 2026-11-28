@@ -1,0 +1,25 @@
+name: MainPath managed deployment
+description: Deploy this verified GitHub Actions commit through the MainPath API.
+inputs:
+  endpoint:
+    required: true
+    description: Project managed deployment endpoint
+  environment:
+    required: true
+    description: dev or prod
+  commit:
+    required: true
+    description: Exact source commit
+  repository_name:
+    required: false
+    description: App component name, omitted for GitOps configuration deployments
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MAINPATH_DEPLOY_ENDPOINT: ${{ inputs.endpoint }}
+        MAINPATH_DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        MAINPATH_DEPLOY_COMMIT: ${{ inputs.commit }}
+        MAINPATH_DEPLOY_REPOSITORY: ${{ inputs.repository_name }}
+      run: python3 "$GITHUB_ACTION_PATH/deploy.py"

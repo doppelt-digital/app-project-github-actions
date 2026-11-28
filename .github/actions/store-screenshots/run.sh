@@ -111,6 +111,23 @@ capture() {
     npx playwright install --with-deps chromium || npx playwright install chromium
     rm -rf test/goldens/fastlane/screenshots
     mkdir -p test/goldens/fastlane/screenshots
+    if [ -n "${SCREENSHOT_PLATFORM:-}" ]; then
+      maestro_dir="${RUNNER_TEMP:-/tmp}/mainpath-maestro-2.13.0"
+      mkdir -p "${maestro_dir}"
+      curl --fail --location --silent --show-error https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip -o "${maestro_dir}/maestro.zip"
+      python3 - "${maestro_dir}" <<'MAESTRO'
+import hashlib, pathlib, sys, zipfile
+root = pathlib.Path(sys.argv[1])
+archive = root / 'maestro.zip'
+if hashlib.sha256(archive.read_bytes()).hexdigest() != 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff':
+    raise SystemExit('Maestro archive checksum mismatch')
+with zipfile.ZipFile(archive) as bundle:
+    bundle.extractall(root)
+for executable in (root / 'maestro' / 'bin').iterdir():
+    executable.chmod(0o755)
+MAESTRO
+      export MAESTRO_BIN="${maestro_dir}/maestro/bin/maestro"
+    fi
     npm run screenshots
     return 0
   fi

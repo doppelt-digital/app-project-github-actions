@@ -14,7 +14,7 @@ require_variables() {
 case "${MAINPATH_NATIVE_OPERATION:-}" in
   android) require_variables ANDROID_APP_IDENTIFIER ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ;;
   ios) require_variables IOS_APP_IDENTIFIER APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_KEY_ISSUER_ID APP_STORE_CONNECT_KEY APP_STORE_CONNECT_DEVELOPER_TEAM_ID MATCH_GIT_URL MATCH_GIT_BASIC_AUTHORIZATION MATCH_PASSWORD ;;
-  publish-android|publish-ios)
+  publish-android|publish-ios|screenshots-ios)
     if [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] || [ "${GITHUB_REF:-}" != refs/heads/main ]; then
       echo "::error::Beta distribution requires an explicit workflow dispatch on main."
       exit 1
@@ -87,6 +87,7 @@ export BUNDLE_PATH="$MAINPATH_SIGNING_DIR/gems"
 bundle install --jobs 4 --retry 3
 mkdir -p "$MAINPATH_SIGNING_DIR/fastlane"
 cp "$GITHUB_ACTION_PATH/Fastfile" "$MAINPATH_SIGNING_DIR/fastlane/Fastfile"
+cp "$GITHUB_ACTION_PATH/testflight.rb" "$MAINPATH_SIGNING_DIR/fastlane/testflight.rb"
 
 case "$MAINPATH_NATIVE_OPERATION" in
   ios)
@@ -97,6 +98,10 @@ case "$MAINPATH_NATIVE_OPERATION" in
   publish-ios)
     cd "$MAINPATH_SIGNING_DIR"
     bundle exec fastlane internal_testflight
+    ;;
+  screenshots-ios)
+    cd "$MAINPATH_SIGNING_DIR"
+    bundle exec fastlane store_screenshots_ios
     ;;
   publish-android)
     cd "$MAINPATH_SIGNING_DIR"

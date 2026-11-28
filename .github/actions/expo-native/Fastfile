@@ -1,6 +1,8 @@
 require 'securerandom'
 require 'base64'
 require 'json'
+require 'fileutils'
+require_relative 'testflight'
 
 def native_api_key
   value = ENV.fetch('APP_STORE_CONNECT_KEY')
@@ -71,11 +73,41 @@ lane :build_ios_release do
 end
 
 lane :internal_testflight do
-  upload_to_testflight(ipa: one_native_artifact('ipa'), api_key: native_api_key,
+  ipa = one_native_artifact('ipa')
+  upload_to_testflight(ipa: ipa, api_key: native_api_key,
                       app_identifier: ENV.fetch('IOS_APP_IDENTIFIER'),
                       skip_waiting_for_build_processing: false,
                       skip_submission: true, distribute_external: false,
                       notify_external_testers: false, expire_previous_builds: false)
+  ensure_internal_distribution(ipa) if ENV['REQUIRE_TESTFLIGHT_TESTERS'] == 'true'
+end
+
+def ensure_internal_distribution(ipa)
+  version = get_ipa_info_plist_value(ipa: ipa, key: 'CFBundleShortVersionString')
+  build_number = get_ipa_info_plist_value(ipa: ipa, key: 'CFBundleVersion')
+  emails = ENV.fetch('TESTFLIGHT_TESTER_EMAILS').split(',').map(&:strip).reject(&:empty?)
+  result = MainPathInternalTestFlight.new(api: mainpath_apple_api(native_api_key), bundle_id: ENV.fetch('IOS_APP_IDENTIFIER'), emails: emails).distribute(version: version, build_number: build_number)
+  File.write(File.join(ENV.fetch('MAINPATH_PROJECT_ROOT'), 'testflight-distribution.json'), JSON.pretty_generate(result))
+  UI.success("TestFlight #{version} (#{build_number}): internal build and testers confirmed")
+end
+
+lane :store_screenshots_ios do
+  root = ENV.fetch('MAINPATH_PROJECT_ROOT')
+  source = File.join(root, 'store-artifacts', 'test', 'goldens', 'fastlane', 'screenshots')
+  UI.user_error!('Screenshot artifacts from this workflow are missing') unless File.directory?(source)
+  mapping = { 'de_DE' => 'de-DE', 'en_US' => 'en-US', 'fr_FR' => 'fr-FR', 'es_ES' => 'es-ES', 'it_IT' => 'it', 'nl_NL' => 'nl-NL', 'pl_PL' => 'pl' }
+  destination = File.join(ENV.fetch('MAINPATH_SIGNING_DIR'), 'store-screenshots')
+  mapping.each do |locale, store_locale|
+    images = Dir.glob(File.join(source, locale, '*framed*.png'))
+    UI.user_error!("Incomplete native screenshots for #{locale}") if images.length < 4
+    target = File.join(destination, store_locale)
+    FileUtils.mkdir_p(target)
+    images.each { |image| FileUtils.cp(image, target) }
+  end
+  deliver(api_key: native_api_key, app_identifier: ENV.fetch('IOS_APP_IDENTIFIER'),
+          app_version: ENV.fetch('APP_VERSION'), screenshots_path: destination,
+          skip_binary_upload: true, skip_metadata: true, overwrite_screenshots: true,
+          submit_for_review: false, force: true, run_precheck_before_submit: false)
 end
 
 lane :internal_play do

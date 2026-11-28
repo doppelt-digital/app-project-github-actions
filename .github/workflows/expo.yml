@@ -7,7 +7,23 @@ on:
         type: boolean
         required: false
         default: false
+      publish_ios:
+        type: boolean
+        default: false
+      publish_android:
+        type: boolean
+        default: false
+      generate_screenshots:
+        type: boolean
+        default: false
+      deploy_environment:
+        type: string
+        default: dev
     secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
       MAINPATH_ANDROID_KEYSTORE_BASE64:
         required: false
       MAINPATH_ANDROID_KEYSTORE_PASSWORD:
@@ -33,11 +49,144 @@ permissions:
   contents: read
 
 jobs:
+  screenshot-detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      capture: ${{ steps.detect.outputs.capture }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCE_SCREENSHOTS: ${{ inputs.generate_screenshots }}
+          STORE_AUTOMATION_ENABLED: ${{ vars.MAINPATH_STORE_AUTOMATION_ENABLED }}
+          PUBLISH_IOS: ${{ inputs.publish_ios || inputs.publish_beta }}
+        run: |
+          set -euo pipefail
+          capture=false
+          if [ "$STORE_AUTOMATION_ENABLED" != true ] && [ "$FORCE_SCREENSHOTS" != true ]; then
+            echo 'capture=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$FORCE_SCREENSHOTS" = true ] || [ "$PUBLISH_IOS" = true ] || [ -f .doppelt-digital-create-new-screenshots ]; then
+            capture=true
+          else
+            base="$BEFORE_SHA"
+            if ! [[ "$base" =~ ^[a-f0-9]{40}$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base="$(git rev-parse HEAD^ 2>/dev/null || git hash-object -t tree /dev/null)"
+            fi
+            if git diff --name-only "$base" HEAD | grep -E '^(app/|src/|assets/|scripts/.*screenshot|maestro/screenshots/|test/goldens/|package(-lock)?\.json)' >/dev/null; then
+              capture=true
+            fi
+          fi
+          echo "capture=$capture" >> "$GITHUB_OUTPUT"
+
   ci:
     uses: doppelt-digital/app-project-github-actions/.github/workflows/app.yml@main
     with:
       stack: expo
     secrets: inherit
+
+  screenshots:
+    needs: [ci, screenshot-detect]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.screenshot-detect.outputs.capture == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            runner: macos-15
+          - platform: android
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: doppelt-digital/app-project-github-actions/.github/actions/setup-asdf@main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: matrix.platform == 'android'
+      - name: Capture and frame iOS
+        if: matrix.platform == 'ios'
+        uses: doppelt-digital/app-project-github-actions/.github/actions/store-screenshots@main
+        with:
+          force: 'true'
+        env:
+          SCREENSHOT_PLATFORM: ios
+      - name: Prepare Android screenshot action
+        if: matrix.platform == 'android'
+        uses: actions/checkout@v4
+        with:
+          repository: doppelt-digital/app-project-github-actions
+          ref: main
+          path: .mainpath-screenshot-tools
+          persist-credentials: false
+      - name: Allow emulator acceleration
+        if: matrix.platform == 'android'
+        run: sudo chmod 666 /dev/kvm
+      - name: Capture and frame Android
+        if: matrix.platform == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: ANDROID_SERIAL=emulator-5554 SCREENSHOT_PLATFORM=android STORE_SCREENSHOTS_FORCE=true bash "$GITHUB_WORKSPACE/.mainpath-screenshot-tools/.github/actions/store-screenshots/run.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-screenshots-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            test/goldens/fastlane/screenshots/
+            artifacts/screenshots/**/report.xml
+            artifacts/screenshots/**/0*.png
+            artifacts/screenshots/manifest-*.json
+            artifacts/screenshots/metro-*.log
+          if-no-files-found: error
+          retention-days: 30
+
+  web:
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.MAINPATH_WEB_ENABLED == 'true' && vars.MAINPATH_MANAGED_DEPLOY_ENDPOINT != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    environment: ${{ inputs.deploy_environment || 'dev' }}
+    concurrency:
+      group: managed-web-${{ github.repository }}-${{ inputs.deploy_environment || 'dev' }}
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: doppelt-digital/app-project-github-actions/.github/actions/setup-asdf@main
+      - run: npm ci
+      - run: npm run build:web
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ hashFiles('Dockerfile.github') != '' && 'Dockerfile.github' || 'Dockerfile' }}
+          push: true
+          tags: ${{ vars.MAINPATH_WEB_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - uses: doppelt-digital/app-project-github-actions/.github/actions/managed-deploy@main
+        with:
+          endpoint: ${{ vars.MAINPATH_MANAGED_DEPLOY_ENDPOINT }}
+          environment: ${{ inputs.deploy_environment || 'dev' }}
+          commit: ${{ github.sha }}
+          repository_name: ${{ github.event.repository.name }}
 
   android:
     needs: ci
@@ -120,7 +269,7 @@ jobs:
   beta-android:
     needs: android
     if: >-
-      inputs.publish_beta && github.event_name == 'workflow_dispatch' &&
+      (inputs.publish_beta || inputs.publish_android) && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -144,9 +293,11 @@ jobs:
           PLAY_STORE_CREDENTIALS_BASE64: ${{ secrets.MAINPATH_PLAY_STORE_CREDENTIALS_BASE64 }}
 
   beta-ios:
-    needs: ios
+    needs: [ios, store-ios]
     if: >-
-      inputs.publish_beta && github.event_name == 'workflow_dispatch' &&
+      always() && needs.ios.result == 'success' &&
+      (needs.store-ios.result == 'success' || needs.store-ios.result == 'skipped') &&
+      (inputs.publish_beta || inputs.publish_ios) && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 60
@@ -166,7 +317,44 @@ jobs:
         with:
           platform: publish-ios
         env:
+          REQUIRE_TESTFLIGHT_TESTERS: ${{ vars.MAINPATH_STORE_AUTOMATION_ENABLED }}
+          TESTFLIGHT_TESTER_EMAILS: ${{ vars.MAINPATH_TESTFLIGHT_TESTER_EMAILS }}
           IOS_APP_IDENTIFIER: ${{ vars.MAINPATH_IOS_APP_IDENTIFIER }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_KEY_ISSUER_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testflight-distribution-${{ github.sha }}
+          path: testflight-distribution.json
+          if-no-files-found: ${{ vars.MAINPATH_STORE_AUTOMATION_ENABLED == 'true' && 'error' || 'ignore' }}
+          retention-days: 30
+
+  store-ios:
+    needs: [ios, screenshots]
+    if: >-
+      vars.MAINPATH_STORE_AUTOMATION_ENABLED == 'true' &&
+      (inputs.publish_beta || inputs.publish_ios) && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: mainpath-beta
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: store-screenshots-ios-${{ github.sha }}
+          path: store-artifacts
+      - uses: doppelt-digital/app-project-github-actions/.github/actions/expo-native@main
+        with:
+          platform: screenshots-ios
+        env:
+          IOS_APP_IDENTIFIER: ${{ vars.MAINPATH_IOS_APP_IDENTIFIER }}
+          APP_VERSION: ${{ vars.MAINPATH_APP_VERSION }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_KEY_ISSUER_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ISSUER_ID }}
           APP_STORE_CONNECT_KEY: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY }}

@@ -3,11 +3,15 @@ on:
   push:
     paths:
       - '.github/actions/expo-native/**'
+      - '.github/actions/managed-deploy/**'
+      - '.github/actions/store-screenshots/**'
       - '.github/workflows/expo.yml'
       - '.github/workflows/validate-expo-native.yml'
   pull_request:
     paths:
       - '.github/actions/expo-native/**'
+      - '.github/actions/managed-deploy/**'
+      - '.github/actions/store-screenshots/**'
       - '.github/workflows/expo.yml'
       - '.github/workflows/validate-expo-native.yml'
   workflow_dispatch:
@@ -33,6 +37,8 @@ jobs:
         run: |
           node --test .github/actions/expo-native/native.test.cjs
           ruby .github/actions/expo-native/lanes.test.rb
+          ruby .github/actions/expo-native/testflight.test.rb
+          python3 .github/actions/managed-deploy/deploy_test.py
           bash -n .github/actions/expo-native/run.sh
           ruby -c .github/actions/expo-native/Fastfile
       - name: Validate workflow syntax
