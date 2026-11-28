@@ -1,0 +1,17 @@
+name: Prepare hosted Android runner
+description: Free unused preinstalled tools on disposable GitHub Linux runners.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || [ "${RUNNER_OS:-}" != Linux ]; then
+          echo 'Keeping tools on a runner that is not a disposable GitHub Linux host.'
+          exit 0
+        fi
+        df -h "$GITHUB_WORKSPACE"
+        # These toolchains are unused by Expo, Java, Android, Ruby and Maestro.
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/ghc /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+        docker image prune --all --force
+        df -h "$GITHUB_WORKSPACE"
