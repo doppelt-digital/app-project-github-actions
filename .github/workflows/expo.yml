@@ -102,7 +102,7 @@ jobs:
       matrix:
         include:
           - platform: ios
-            runner: macos-15
+            runner: ${{ vars.MAINPATH_EXPO_IOS_RUNNER || 'macos-15' }}
           - platform: android
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
@@ -128,7 +128,7 @@ jobs:
           force: 'true'
         env:
           SCREENSHOT_PLATFORM: ios
-          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+          DEVELOPER_DIR: ${{ vars.MAINPATH_EXPO_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
       - name: Prepare Android screenshot action
         if: matrix.platform == 'android'
         uses: actions/checkout@v4
@@ -243,7 +243,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       vars.MAINPATH_EXPO_IOS_ENABLED == 'true'
-    runs-on: macos-15
+    runs-on: ${{ vars.MAINPATH_EXPO_IOS_RUNNER || 'macos-15' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -257,7 +257,7 @@ jobs:
         with:
           platform: ios
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+          DEVELOPER_DIR: ${{ vars.MAINPATH_EXPO_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
           IOS_APP_IDENTIFIER: ${{ vars.MAINPATH_IOS_APP_IDENTIFIER }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_KEY_ISSUER_ID: ${{ secrets.MAINPATH_APP_STORE_CONNECT_KEY_ISSUER_ID }}
