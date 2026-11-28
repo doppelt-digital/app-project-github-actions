@@ -4,6 +4,18 @@
 # does not bill the organization when a quota check runs inside the job.
 set -euo pipefail
 
+phase="${SCREENSHOT_PHASE:-all}"
+case "$phase" in
+  all) ;;
+  build|capture)
+    if [ "${SCREENSHOT_PLATFORM:-}" != android ]; then
+      echo 'Split screenshot phases require SCREENSHOT_PLATFORM=android.' >&2
+      exit 1
+    fi
+    ;;
+  *) echo 'Unknown SCREENSHOT_PHASE.' >&2; exit 1 ;;
+esac
+
 if [ "${STORE_SCREENSHOTS_FORCE:-false}" != "true" ] && [ ! -f .doppelt-digital-create-new-screenshots ]; then
   echo "No screenshot trigger. Add .doppelt-digital-create-new-screenshots to capture."
   exit 0
@@ -103,15 +115,19 @@ ensure_bundle() {
 
 capture() {
   if [ -f package.json ] && grep -q '"screenshots"' package.json; then
-    if [ -f package-lock.json ]; then
+    if [ "$phase" = capture ]; then
+      test -d node_modules || { echo 'Run the Android build phase before capture.' >&2; exit 1; }
+    elif [ -f package-lock.json ]; then
       npm ci
     else
       npm install
     fi
-    npx playwright install --with-deps chromium || npx playwright install chromium
+    if [ "$phase" = all ]; then
+      npx playwright install --with-deps chromium || npx playwright install chromium
+    fi
     rm -rf test/goldens/fastlane/screenshots
     mkdir -p test/goldens/fastlane/screenshots
-    if [ -n "${SCREENSHOT_PLATFORM:-}" ]; then
+    if [ -n "${SCREENSHOT_PLATFORM:-}" ] && [ "$phase" != build ]; then
       maestro_dir="${RUNNER_TEMP:-/tmp}/mainpath-maestro-2.13.0"
       mkdir -p "${maestro_dir}"
       curl --fail --location --silent --show-error https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip -o "${maestro_dir}/maestro.zip"
@@ -172,6 +188,12 @@ MAESTRO
 }
 
 capture
+
+# The APK is compiled without QEMU or Metro competing for runner resources.
+# The emulator action invokes the capture phase in the same checkout afterward.
+if [ "$phase" = build ]; then
+  exit 0
+fi
 
 if [ ! -f test/goldens/Framefile.json ]; then
   echo "Captured files are present, but test/goldens/Framefile.json is missing, so nothing was framed."

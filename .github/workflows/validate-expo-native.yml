@@ -39,6 +39,7 @@ jobs:
           ruby .github/actions/expo-native/lanes.test.rb
           ruby .github/actions/expo-native/testflight.test.rb
           python3 .github/actions/managed-deploy/deploy_test.py
+          python3 .github/actions/store-screenshots/run_test.py
           bash -n .github/actions/expo-native/run.sh
           ruby -c .github/actions/expo-native/Fastfile
       - name: Validate workflow syntax

@@ -139,12 +139,17 @@ jobs:
           ref: main
           path: .mainpath-screenshot-tools
           persist-credentials: false
+      - name: Build Android screenshot APK before booting the emulator
+        if: matrix.platform == 'android' && vars.MAINPATH_EXPO_ANDROID_BUILD_FIRST == 'true'
+        run: SCREENSHOT_PLATFORM=android SCREENSHOT_PHASE=build STORE_SCREENSHOTS_FORCE=true bash "$GITHUB_WORKSPACE/.mainpath-screenshot-tools/.github/actions/store-screenshots/run.sh"
       - name: Allow emulator acceleration
         if: matrix.platform == 'android'
         run: sudo chmod 666 /dev/kvm
       - name: Capture and frame Android
         if: matrix.platform == 'android'
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SCREENSHOT_PHASE: ${{ vars.MAINPATH_EXPO_ANDROID_BUILD_FIRST == 'true' && 'capture' || 'all' }}
         with:
           api-level: 35
           arch: x86_64
@@ -162,6 +167,7 @@ jobs:
             artifacts/screenshots/**/maestro/
             artifacts/screenshots/**/0*.png
             artifacts/screenshots/manifest-*.json
+            artifacts/screenshots/android-build.json
             artifacts/screenshots/metro-*.log
           if-no-files-found: error
           retention-days: 30
