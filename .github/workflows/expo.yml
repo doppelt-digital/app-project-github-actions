@@ -158,6 +158,8 @@ jobs:
           path: |
             test/goldens/fastlane/screenshots/
             artifacts/screenshots/**/report.xml
+            artifacts/screenshots/**/hierarchy.txt
+            artifacts/screenshots/**/maestro/
             artifacts/screenshots/**/0*.png
             artifacts/screenshots/manifest-*.json
             artifacts/screenshots/metro-*.log
