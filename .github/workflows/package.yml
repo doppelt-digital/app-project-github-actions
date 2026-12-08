@@ -1,0 +1,258 @@
+name: MainPath package
+on:
+  workflow_call:
+    inputs:
+      stack:
+        type: string
+        required: true
+      go_command:
+        type: string
+        default: ''
+      binary_name:
+        type: string
+        default: mp
+      cli_update_manifest:
+        type: boolean
+        default: false
+      publish_release:
+        type: boolean
+        default: false
+      docker_publish_image:
+        type: string
+        default: ''
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      STACK: ${{ inputs.stack }}
+      GO_COMMAND: ${{ inputs.go_command }}
+      BINARY_NAME: ${{ inputs.binary_name }}
+      CLI_UPDATE_MANIFEST: ${{ inputs.cli_update_manifest }}
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        if: inputs.stack == 'go'
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        if: inputs.stack == 'npm' || inputs.stack == 'vscode-plugin'
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        if: inputs.stack == 'pypi'
+        with:
+          python-version: '3.12'
+      - uses: dart-lang/setup-dart@v1
+        if: inputs.stack == 'dart-package'
+      - uses: actions/setup-java@v4
+        if: inputs.stack == 'kotlin'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        if: inputs.stack == 'kotlin'
+      - uses: hashicorp/setup-terraform@v3
+        if: inputs.stack == 'terraform-module'
+      - uses: actions/setup-go@v5
+        if: inputs.stack == 'terraform-provider'
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-packer@v3
+        if: inputs.stack == 'qcow2-image'
+        with:
+          version: 'latest'
+      - name: Test and build package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_dir=$(mktemp -d "$RUNNER_TEMP/mainpath-package.XXXXXX")
+          echo "path=$artifact_dir" >> "$GITHUB_OUTPUT"
+          case "$STACK" in
+            go)
+              go test ./...
+              go build ./...
+              if [[ -n "$GO_COMMAND" ]]; then
+                [[ "$BINARY_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+                for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/amd64; do
+                  os=${target%/*}
+                  arch=${target#*/}
+                  asset="$artifact_dir/$BINARY_NAME-$os-$arch"
+                  if [[ "$os" = windows ]]; then asset+=.exe; fi
+                  version=${RELEASE_TAG#v}
+                  GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+                    -ldflags "-X main.version=${version:-0.0.0} -X main.build=$GITHUB_RUN_NUMBER" \
+                    -o "$asset" -- "$GO_COMMAND"
+                done
+              else
+                git archive --format=zip --output="$artifact_dir/go-module.zip" HEAD
+              fi
+              ;;
+            npm)
+              npm ci
+              npm test --if-present
+              npm run build --if-present
+              npm pack --pack-destination "$artifact_dir"
+              ;;
+            pypi)
+              python -m pip install build pytest
+              python -m pip install -e .
+              if [[ -d tests || -d test ]]; then python -m pytest; fi
+              python -m build --outdir "$artifact_dir"
+              ;;
+            dart-package)
+              dart pub get
+              dart analyze
+              if [[ -d test ]]; then dart test; fi
+              dart pub publish --dry-run
+              git archive --format=tar.gz --output="$artifact_dir/dart-package.tar.gz" HEAD
+              ;;
+            kotlin)
+              if [[ -x ./gradlew ]]; then gradle_cmd=./gradlew; else gradle_cmd=gradle; fi
+              "$gradle_cmd" --no-daemon check assemble
+              find . -path '*/build/libs/*.jar' -type f -exec cp -n {} "$artifact_dir/" \;
+              ;;
+            docker-image)
+              docker build -t mainpath-package:ci .
+              docker save -o "$artifact_dir/image.tar" mainpath-package:ci
+              ;;
+            terraform-module)
+              terraform init -backend=false -input=false
+              terraform validate
+              git archive --format=tar.gz --output="$artifact_dir/terraform-module.tar.gz" HEAD
+              ;;
+            terraform-provider)
+              go test ./...
+              version=${RELEASE_TAG#v}
+              [[ -z "$version" || "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9.+-]*$ ]]
+              name=${GITHUB_REPOSITORY##*/}
+              for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/amd64; do
+                os=${target%/*}
+                arch=${target#*/}
+                binary="$name"
+                if [[ "$os" = windows ]]; then binary+=.exe; fi
+                mkdir -p "dist/provider/$os-$arch"
+                GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "dist/provider/$os-$arch/$binary" .
+                zip -j "$artifact_dir/${name}_${version:-0.0.0}_${os}_${arch}.zip" "dist/provider/$os-$arch/$binary"
+              done
+              ;;
+            vscode-plugin)
+              npm ci
+              npm test --if-present
+              npx --no-install vsce package --out "$artifact_dir/extension.vsix"
+              ;;
+            qcow2-image)
+              sudo apt-get update
+              sudo apt-get install -y qemu-system-x86 qemu-utils
+              packer init image.pkr.hcl
+              packer validate image.pkr.hcl
+              packer build -color=false image.pkr.hcl
+              while IFS= read -r -d '' image; do
+                if [[ "$(qemu-img info --output=json "$image" | jq -r .format)" = qcow2 ]]; then
+                  qemu-img check "$image"
+                  cp -n "$image" "$artifact_dir/$(basename "$image").qcow2"
+                fi
+              done < <(find . -type f \( -name '*.qcow2' -o -path './output-*/*' \) -print0)
+              ;;
+            *)
+              echo "Unsupported MainPath package type: $STACK" >&2
+              exit 1
+              ;;
+          esac
+          (
+            cd "$artifact_dir"
+            shopt -s nullglob
+            files=(*)
+            if (( ${#files[@]} == 0 )); then
+              echo "Package build did not produce any artifacts." >&2
+              exit 1
+            fi
+            if [[ "$CLI_UPDATE_MANIFEST" = true && -n "$RELEASE_TAG" ]]; then
+              [[ "$STACK" = go && -n "$GO_COMMAND" ]]
+              base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$BINARY_NAME"
+              jq -n --arg version "${RELEASE_TAG#v}" \
+                --argjson build "$GITHUB_RUN_NUMBER" \
+                --arg updated "$(date -u +%FT%TZ)" --arg base "$base" '
+                  {
+                    version: $version,
+                    build: $build,
+                    version_label: ($version + "-" + ($build | tostring)),
+                    updated_at: $updated,
+                    downloads: {
+                      darwin_arm64: ($base + "-darwin-arm64"),
+                      darwin_amd64: ($base + "-darwin-amd64"),
+                      linux_arm64: ($base + "-linux-arm64"),
+                      linux_amd64: ($base + "-linux-amd64"),
+                      windows_amd64: ($base + "-windows-amd64.exe")
+                    }
+                  }' > ap-cli-version.json
+              files+=(ap-cli-version.json)
+            fi
+            sha256sum -- "${files[@]}" > SHA256SUMS
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mainpath-package
+          path: ${{ steps.package.outputs.path }}/*
+          include-hidden-files: true
+          if-no-files-found: error
+
+  release:
+    if: inputs.publish_release && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mainpath-package
+          path: artifacts
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$ ]]
+          (cd artifacts && sha256sum -c SHA256SUMS)
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$RELEASE_TAG" artifacts/*
+
+  publish_image:
+    if: inputs.stack == 'docker-image' && inputs.docker_publish_image != '' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mainpath-package
+          path: artifacts
+      - name: Push tagged image to Docker Hub
+        env:
+          IMAGE: ${{ inputs.docker_publish_image }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          DOCKER_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^docker\.io/[a-z0-9._-]+/[a-z0-9._-]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9][A-Za-z0-9._-]{0,126}$ ]]
+          (cd artifacts && sha256sum -c SHA256SUMS)
+          docker load -i artifacts/image.tar
+          docker tag mainpath-package:ci "$IMAGE:$RELEASE_TAG"
+          printf '%s' "$DOCKER_TOKEN" | docker login --username "$DOCKER_USERNAME" --password-stdin
+          docker push "$IMAGE:$RELEASE_TAG"
