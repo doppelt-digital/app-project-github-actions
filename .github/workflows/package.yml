@@ -26,12 +26,11 @@ on:
       DOCKERHUB_TOKEN:
         required: false
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     env:
       STACK: ${{ inputs.stack }}
       GO_COMMAND: ${{ inputs.go_command }}
@@ -214,8 +213,7 @@ jobs:
     if: inputs.publish_release && github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    # Inherit the caller's permissions. Release callers grant contents: write.
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -235,6 +233,8 @@ jobs:
     if: inputs.stack == 'docker-image' && inputs.docker_publish_image != '' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/download-artifact@v4
         with:
